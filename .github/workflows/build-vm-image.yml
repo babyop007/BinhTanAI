@@ -1,0 +1,80 @@
+name: Build and Push BinhTanAI Cloud VM Image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-verify-push:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: |
+          IMAGE="ghcr.io/${{ github.repository_owner }}/binhtan-ai-vm:latest"
+          docker build -t "$IMAGE" .
+
+      - name: Smoke test container (MongoDB + Lean 4 + Rattle)
+        run: |
+          IMAGE="ghcr.io/${{ github.repository_owner }}/binhtan-ai-vm:latest"
+          docker run -d --name btai-smoke -p 10000:10000 \
+            -e BVBT_GATEWAY_SECRET="ci-smoke-secret-value" \
+            -e BVBT_ADMIN_PASSWORD="ci-admin-password-123" \
+            "$IMAGE"
+
+          trap 'docker logs btai-smoke || true; docker rm -f btai-smoke || true' EXIT
+
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:10000/healthz > /tmp/health.json; then
+              if python3 -c 'import json; d=json.load(open("/tmp/health.json")); assert d["ok"] and d["leanVerified"] and d["rattle"], d'; then
+                echo "Health check passed:"
+                cat /tmp/health.json
+                echo
+                break
+              fi
+            fi
+            if [ "$i" -eq 40 ]; then
+              echo "Container failed health check!"
+              exit 1
+            fi
+            sleep 2
+          done
+
+          curl -fsS -X POST http://127.0.0.1:10000/api/chat \
+            -H "Content-Type: application/json" \
+            -H "X-BT: 1" \
+            -H "X-BT-Gateway-Key: ci-smoke-secret-value" \
+            -d '{"q":"BHYT là gì?"}' > /tmp/chat.json
+
+          python3 - <<'PY'
+          import json
+          data = json.load(open("/tmp/chat.json", encoding="utf-8"))
+          assert data.get("rattle", {}).get("verdict") == "pass", data.get("rattle")
+          assert data.get("rattle", {}).get("leanVerified") is True, data.get("rattle")
+          print("Smoke chat Rattle + Lean 4 passed:", data.get("intent"), data.get("rattle"))
+          PY
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image to GHCR
+        run: |
+          OWNER_LOWER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          SRC="ghcr.io/${{ github.repository_owner }}/binhtan-ai-vm:latest"
+          DST="ghcr.io/${OWNER_LOWER}/binhtan-ai-vm:latest"
+          if [ "$SRC" != "$DST" ]; then
+            docker tag "$SRC" "$DST"
+          fi
+          docker push "$DST"
+          echo "Published $DST"

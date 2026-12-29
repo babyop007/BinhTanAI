@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#006c65"><title>Bình Tân AI · Bản của Claude</title><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/claude.css"><link rel="icon" href="/logo.svg"></head>
+<body>
+<header class="top"><a class="brand" href="/"><img src="/logo.svg" alt=""/>Bình Tân AI <small>· Bổ sung của Claude</small></a>
+<nav class="tabs"><button data-tab="chat" class="on">Trò chuyện + RAG</button><button data-tab="map">Chỉ đường 3D</button><button data-tab="admin">Quản trị</button><button data-tab="verify">Kiểm chứng</button></nav>
+<span id="who" class="muted"></span></header>
+<main>
+<section id="chat" class="panel on">
+  <div class="row"><label>Chế độ <select id="mode"><option value="patient">Người bệnh</option><option value="staff">Nhân viên</option></select></label><button id="clear">Cuộc trò chuyện mới</button></div>
+  <div id="log" class="log"></div>
+  <form id="ask" class="row"><input id="q" placeholder="Nhập câu hỏi (không nhập số điện thoại, giấy tờ)" autocomplete="off" maxlength="600"/><button class="primary">Gửi</button><button type="button" id="rec" title="Nhập bằng giọng nói (trình duyệt)">🎤</button></form>
+  <p class="muted" id="chatNote">Kho tri thức đọc từ MongoDB; Trả lời từ bộ não cục bộ; khi không trả lời được, tìm trong kho tri thức đã duyệt bằng RAG hashing cục bộ. Không chẩn đoán, không kê đơn, không tự xác nhận lịch.</p>
+</section>
+<section id="map" class="panel">
+  <div class="row wrap"><label>Điểm đi <select id="from"></select></label><label>Đến <select id="to"></select></label><label class="chk"><input type="checkbox" id="wc"/> Xe lăn</label><button class="primary" id="routeBtn">Tìm tuyến</button><label>Góc nhìn <input type="range" id="yaw" min="0" max="360" value="35"/></label></div>
+  <svg id="iso" viewBox="0 0 900 560" role="img" aria-label="Sơ đồ 3D isometric"></svg>
+  <p class="muted" id="mapNote"></p><ol id="steps"></ol>
+  <div class="row wrap"><select id="nf"></select><select id="nt"></select><input id="nm" type="number" placeholder="Số mét" min="1" max="2000"/><label class="chk"><input type="checkbox" id="nwc"/> Xe lăn</label><input id="ni" placeholder="Hướng dẫn" maxlength="300"/><button id="addEdge" class="adminOnly">Thêm tuyến</button></div>
+</section>
+<section id="admin" class="panel">
+  <div id="loginBox"><h3>Đăng nhập quản trị</h3><form id="login" class="row"><input id="lu" placeholder="Tài khoản" autocomplete="username"/><input id="lp" type="password" placeholder="Mật khẩu" autocomplete="current-password"/><button class="primary">Đăng nhập</button></form><p class="muted">Dùng tài khoản admin của app; mật khẩu lần đầu nằm trong first-login.txt của thư mục dữ liệu.</p></div>
+  <div id="adminBody" hidden>
+    <div class="cards" id="stats"></div>
+    <h3>Kho tri thức (MongoDB)</h3><p class="muted" id="mongoNote"></p><div class="row"><button id="seedBtn">Nạp/bù dữ liệu mẫu</button></div><div id="kbList"></div>
+    <details open><summary>Thêm mục tri thức</summary><form id="kbForm" class="grid"><input id="kt" placeholder="Tiêu đề" maxlength="160"/><input id="kk" placeholder="Từ khóa, cách nhau bằng dấu phẩy"/><select id="ka"><option value="patient">Người bệnh</option><option value="staff">Nhân viên</option><option value="both">Cả hai</option></select><input id="ks" placeholder="Nhãn nguồn (bắt buộc có nguồn)"/><input id="kh" placeholder="Liên kết nguồn (/lien-he hoặc https://...)"/><textarea id="kc" placeholder="Nội dung" maxlength="2000"></textarea><button class="primary">Thêm</button></form></details>
+    <h3>Quy trình / thủ tục (duyệt hiển thị)</h3><div id="procList"></div>
+    <h3>Thống kê 30 ngày (câu chưa trả lời được băm ẩn danh)</h3><div id="ana"></div>
+    <h3>Tích hợp & OCR (biến môi trường)</h3><div id="adapters"></div>
+    <div class="row wrap"><button id="ocrPick">Chọn ảnh để OCR</button><input type="file" id="ocrFile" accept="image/jpeg,image/png,image/webp,application/pdf" hidden/><select id="sys"><option value="his">HIS</option><option value="lis">LIS</option><option value="pacs">PACS</option></select><input id="extQ" placeholder="Mã lịch hẹn / mã yêu cầu"/><button id="extBtn">Tra cứu trạng thái</button></div>
+    <pre id="ocrOut" class="out"></pre>
+    <h3>Tự xác nhận lịch hẹn (quy tắc)</h3><p class="muted" id="autoState"></p><textarea id="cands" class="out" rows="8">[{"code":"A1","status":"pending","hasPhone":true,"hasName":true,"departmentSlug":"general","appointmentDate":"2099-01-01","capacityRemaining":3},{"code":"A2","status":"pending","hasPhone":false,"hasName":true,"departmentSlug":"general","appointmentDate":"2099-01-01","capacityRemaining":3},{"code":"A3","status":"pending","source":"walk_in","hasPhone":true,"hasName":true,"departmentSlug":"pedi","appointmentDate":"2000-01-01","capacityRemaining":0,"requiresPrepayment":true,"visitType":"bhyt","paymentStatus":"pending_verify"}]</textarea>
+    <div class="row"><button id="evalBtn">Đánh giá</button><button id="confirmBtn" class="primary">Ghi nhận xác nhận các mã đủ điều kiện</button></div><pre id="autoOut" class="out"></pre>
+  </div>
+</section>
+<section id="verify" class="panel">
+  <h3>Kiểm chứng tính đúng/sai (Gemini · Rattle · Lean 4)</h3>
+  <div id="verifyStatus" class="cards"></div>
+  <div class="row wrap"><button id="runSuite" class="primary adminOnly">Chạy bộ kiểm thử Rattle</button><button id="runLean" class="adminOnly">Chạy Lean 4</button></div>
+  <div id="suiteOut"></div>
+  <h3>Rattle một câu trả lời</h3>
+  <div class="row"><input id="rq" placeholder="Nhập câu hỏi để chấm điểm câu trả lời" maxlength="600"/><label>Chế độ <select id="rmode"><option value="patient">Người bệnh</option><option value="staff">Nhân viên</option></select></label><button id="runRattle">Kiểm tra</button></div>
+  <pre id="rattleOut" class="out"></pre>
+</section>
+</main>
+<script src="/claude.js" defer></script>
+</body></html>

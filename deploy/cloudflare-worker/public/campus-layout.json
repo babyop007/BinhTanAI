@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "description": "Bố trí ước tính phục vụ mô phỏng 3D. Mặt bằng trong nhà chưa được đo.",
+  "origin": [12.7, -30.95],
+  "angle": 0.254,
+  "rise": 4.1,
+  "lift": [4, 15],
+  "bridge": [[-15, 44], [-15, 56.5], [-15, 72], [-15, 74]],
+  "hallways": [
+    [[-36,11],[36,11]], [[-32,11],[-32,44]], [[32,11],[32,44]],
+    [[0,11],[0,44]], [[-32,44],[32,44]], [[4,11],[4,15]]
+  ],
+  "entrances": {
+    "san-truoc": {"label":"Sảnh chính", "line":[[0,0],[0,11]]},
+    "san-dong": {"label":"Sảnh phía đông", "line":[[42.8,29],[32,29]]},
+    "san-sau": {"label":"Sảnh sau", "line":[[32,56.5],[32,44]]},
+    "loi-tay-nam": {"label":"Sảnh tây nam", "line":[[-32,56.5],[-32,44]]}
+  },
+  "rooms": {
+    "quay-tiep-nhan": {"floor":0, "door":[-6,7.5], "depth":-5.2, "width":7.8, "name":"Tiếp nhận"},
+    "khoa:pharmacy": {"floor":0, "door":[16,7.5], "depth":-5.2, "width":13, "name":"Nhà thuốc"},
+    "khoa:lab": {"floor":0, "door":[-18,14], "depth":4, "width":13, "name":"Xét nghiệm"},
+    "khoa:imaging": {"floor":0, "door":[-29,7.5], "depth":-5.1, "width":17, "name":"Chẩn đoán hình ảnh"},
+    "khoa:general": {"floor":1, "door":[-6,7.5], "depth":-5.2, "width":7.8, "name":"Khám bệnh"},
+    "khoa:internal": {"floor":1, "door":[-16,7.5], "depth":-5.2, "width":10, "name":"Nội khoa"},
+    "khoa:surgery": {"floor":1, "door":[-28,7.5], "depth":-5.2, "width":12, "name":"Ngoại tổng hợp"},
+    "khoa:ob": {"floor":1, "door":[-25,14], "depth":3.9, "width":8, "name":"Sản phụ khoa"},
+    "khoa:pedi": {"floor":1, "door":[11,7.5], "depth":-5.1, "width":9.6, "name":"Khám Nhi"},
+    "khoa:pediWard": {"floor":1, "door":[-9,76], "depth":6, "width":12, "name":"Nhi nội trú · Khu E", "block":"E"},
+    "khoa:derm": {"floor":1, "door":[-16,14], "depth":3.9, "width":8.5, "name":"Da liễu"},
+    "khoa:tcm": {"floor":1, "door":[-7,14], "depth":3.9, "width":8, "name":"Y học cổ truyền"},
+    "khoa:ent": {"floor":1, "door":[32,7.5], "depth":-5.1, "width":10, "name":"Tai Mũi Họng"},
+    "khoa:eye": {"floor":1, "door":[21,7.5], "depth":-5.1, "width":9.5, "name":"Mắt"},
+    "khoa:dental": {"floor":1, "door":[24,14], "depth":3.7, "width":9.5, "name":"Răng Hàm Mặt"},
+    "khoa:vaccine": {"floor":1, "door":[14,14], "depth":3.7, "width":9, "name":"Tiêm chủng"},
+    "khoa:ortho": {"floor":1, "door":[16,47], "depth":8.5, "width":12, "name":"Chấn thương chỉnh hình"},
+    "khoa:urology": {"floor":1, "door":[28,47], "depth":8.5, "width":11, "name":"Ngoại tiết niệu"},
+    "ho-so": {"floor":2, "door":[-8,7.5], "depth":-5.1, "width":10, "name":"Hồ sơ bệnh án"},
+    "to-chuc": {"floor":2, "door":[13,7.5], "depth":-5.1, "width":14, "name":"Tổ chức cán bộ"}
+  }
+}

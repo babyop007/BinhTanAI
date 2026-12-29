@@ -1,0 +1,4 @@
+sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+Source https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/tree/e8f8c211226b894fcb81acc59f3b34ba3efd5f42
+Model card https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+License Apache-2.0, see LICENSE.txt. Files distributed unchanged. tokenizer.json and onnx/model_quint8_avx2.onnx (local name model.onnx).

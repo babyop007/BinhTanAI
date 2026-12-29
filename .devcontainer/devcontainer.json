@@ -1,0 +1,14 @@
+{
+  "name": "Bình Tân AI Cloud VM (MongoDB + Lean 4 + Gemini + Rattle)",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": ".."
+  },
+  "forwardPorts": [10000],
+  "portsAttributes": {
+    "10000": {
+      "label": "Bình Tân AI Web",
+      "onAutoForward": "openPreview"
+    }
+  }
+}

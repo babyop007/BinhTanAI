@@ -1,0 +1,17 @@
+node_modules/
+runtime/
+models/model.onnx
+models/tokenizer.json
+__pycache__/
+*.pyc
+*.pyo
+*.bak*
+work_npm.log
+*.sqlite3
+first-login.txt
+.env
+.env.*
+.data-key
+deploy/cloudflare-worker/node_modules/
+deploy/cloudflare-worker/.wrangler/
+.wrangler/

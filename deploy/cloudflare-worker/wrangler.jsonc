@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "binhtan-ai",
+  "main": "src/index.js",
+  "compatibility_date": "2026-01-01",
+  "placement": {
+    "mode": "smart"
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "triggers": {
+    "crons": ["*/12 * * * *"]
+  },
+  "vars": {
+    "BACKEND_VM_URL": ""
+  }
+}

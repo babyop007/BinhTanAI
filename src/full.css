@@ -1,0 +1,31 @@
+button:disabled{opacity:.65;cursor:not-allowed}
+.asksource summary{font-weight:550;color:#00776a;font-size:.88em;display:list-item}
+.asksource .paper{padding:16px}
+.reply+.reply{margin-top:13px}
+.turnStatus{display:flex;align-items:center;gap:8px;width:fit-content;padding:9px 13px;border-radius:4px 14px 14px;flex-wrap:wrap;color:var(--muted);font-size:.9em}
+.turnStatus:has(.fetching){background:var(--wash);color:#00695d}
+.turnStatus.failed{background:#fff4e4;color:#81411d}
+.turnStatus.failed button{display:inline-flex;gap:5px;min-height:32px;padding:3px 9px;border-radius:9px;background:#fff;color:var(--teal);font-weight:600}
+@media(prefers-reduced-motion:no-preference){.turnStatus .fetching{animation:chat-spin 1s linear infinite}}
+@keyframes chat-spin{to{transform:rotate(360deg)}}
+.listings .doc b{display:inline}
+.listings .doc {overflow-wrap:anywhere}
+@media(max-height:820px) and (min-width:851px){aside{padding-top:15px}.brand{margin-bottom:10px}nav button{padding-block:9px}.caption{padding-top:12px}.support{margin-top:5px;padding-block:12px}.employee{padding-block:10px}}
+@media(min-width:851px){.large .hero img{width:42%}.large h1{font-size:1.8em}}
+.local{font-size:.8em;color:#006352;background:#dcf5ed;border-radius:20px;padding:5px 12px}
+.rag textarea{resize:vertical;margin:16px 0 8px}
+.rag blockquote{border-left:3px solid var(--teal);margin:14px 0;padding:7px 0 7px 15px}
+.rag .source,.doc .source{margin:8px 0}
+.doc summary{gap:10px;list-style:none}
+.doc[open] summary{padding-bottom:12px}
+.doc[open] summary>svg{transform:none;color:var(--teal)}
+.member{padding:15px 0;border-top:1px solid var(--line)}
+.member select{margin-top:10px}
+.trend{display:grid;grid-template-columns:minmax(90px,27%) 1fr minmax(3ch,10%);align-items:center;gap:14px;font-size:.9em}
+.printQR{display:flex;flex-direction:column;align-items:center}
+.directions{padding-left:1.5em}
+.directions li{padding:7px 4px}
+.directions li::marker{color:var(--teal);font-weight:700}
+.map .where{flex-wrap:wrap;overflow-wrap:anywhere}
+.doc .wrap label{display:inline-flex}
+@media print{body:has(.map details[open] .printQR) *{visibility:hidden}body .map details[open] .printQR,body .map details[open] .printQR *{visibility:visible!important}.printQR{position:absolute;top:1cm;left:1cm}}
