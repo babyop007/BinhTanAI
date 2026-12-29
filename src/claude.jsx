@@ -16,7 +16,8 @@ function Rattle(){
      const action={pass:'Đạt ngay lần đầu',repair:'Đã sửa và kiểm tra lại',block:'Đã chặn nội dung chưa xác minh'}
      const verdict=action[report.action]||(report.verdict==='pass'?'Đạt':'Lỗi')
      const gem=r.answer.gemini
-     const source=gem?'\nGemini · '+gem.model+' · '+gem.decision+(gem.cached?' · dùng lại quyết định':''):''
+     const scope={map:'tuyến đường và khoảng cách',dictionary:'từ điển MongoDB',document:'tài liệu MongoDB',directory:'danh mục vị trí',clinic:'hướng dẫn và danh mục khoa',template:'mẫu trả lời thủ tục'}[report.factScope]
+     const source=(scope?'\nĐối chiếu · '+scope:'')+(gem?'\nGemini · '+gem.model+(gem.purpose==='intent'?' · phân loại yêu cầu':' · chọn tài liệu')+' · '+gem.decision+(gem.cached?' · dùng lại quyết định':''):'')
      const issues=report.action==='repair'?(r.answer.rattle?.initialIssues||[]).map(s=>'\nĐã sửa · '+s).join(''):''
      setOut(verdict+' · '+(report.initialFailures??report.failures)+' lỗi ban đầu'+issues+source+'\n'+
        report.checks.map(c=>(c.ok?'✓ ':'✗ ')+c.name+(c.detail?' — '+c.detail:'')).join('\n')+'\n\n'+r.answer.title+'\n'+r.answer.text)
@@ -61,12 +62,12 @@ export function AiCenter({app}){
  useEffect(()=>{api('claude/verify/status').then(setSt).catch(()=>{})},[])
  const admin=app.data.role==='admin'
  const gem=st?.gemini
- const decision={not_run:'chưa có lượt gọi',answer:'đã chọn tài liệu',abstain:'đã từ chối',error:'lỗi kết nối hoặc mô hình'}
- return <><h2>Kiểm chứng AI</h2><p>Gemini chỉ nhận từ khóa và tên chủ đề hành chính đã định sẵn. Rattle kiểm tra câu trả lời trước khi hiển thị. Lean kiểm chứng quy tắc quyết định.</p>
+ const decision={not_run:'chưa có lượt gọi',answer:gem?.lastPurpose==='intent'?'đã phân loại yêu cầu':'đã chọn tài liệu',abstain:'cần hỏi lại',error:'lỗi kết nối hoặc mô hình'}
+ return <><h2>Kiểm chứng AI</h2><p>Gemini phân loại yêu cầu và chọn tài liệu từ các cụm từ hành chính định sẵn. Rattle đối chiếu ý định, nội dung và nguồn trước khi trả lời. Lean kiểm chứng quy tắc cho phép trả lời, sửa hoặc chặn.</p>
  {st&&<div style={{...CARD,display:'grid'}}>{[
    ['Gemini Decision',gem.configured?[gem.model,gem.source,decision[gem.lastDecision]||'đã cấu hình'].filter(Boolean).join(' · '):'Chưa cấu hình'],
    ['Rattle',st.rattle.enforce?'Đang bật · sửa một lần, kiểm tra lại và chặn nếu còn lỗi':'Phiên cũ · chỉ ghi nhận lỗi'],
-   ['Lean 4',st.lean.verified?'Đã kiểm chứng · lịch hẹn và quy tắc Rattle':st.lean.note]
+   ['Lean 4',st.lean.verified?'Đã kiểm chứng · lịch hẹn và '+st.lean.evidenceCases+' tổ hợp quyết định Rattle':st.lean.note]
  ].map(([title,detail])=><div key={title} style={LINE}><b>{title}</b><small>{detail}</small></div>)}</div>}
  <Rattle/>{admin&&<AdminAI app={app}/>}</>
 }

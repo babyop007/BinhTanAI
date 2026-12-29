@@ -21,10 +21,35 @@ TOPICS = {
     "Đi khám bệnh lần đầu cần làm gì": ("khám bệnh lần đầu", "lần đầu đi khám"),
     "Vị trí khoa sau khi đã khảo sát": ("vị trí khoa", "sơ đồ", "chỉ đường"),
 }
+INTENT_LABELS = {
+    "hours": "Giờ làm việc và tiếp nhận",
+    "cost": "Giá và chi phí",
+    "book": "Đặt lịch trước",
+    "contact": "Liên hệ bệnh viện",
+    "insurance": "Giấy tờ khám bảo hiểm y tế",
+    "steps": "Các bước khám lần đầu",
+}
+INTENT_CUES = {
+    "hours": ("khung giờ tiếp nhận", "còn nhận bệnh", "giờ đón bệnh", "mở cửa tới lúc nào",
+              "bắt đầu nhận bệnh", "làm việc đến khi nào", "bao giờ mở cửa", "giờ đóng cửa",
+              "thời gian tiếp nhận", "giờ mở cửa", "giờ làm việc", "giờ khám", "mấy giờ"),
+    "cost": ("tốn bao nhiêu", "hết bao nhiêu tiền", "mất bao nhiêu tiền", "phải trả bao nhiêu",
+             "cần chuẩn bị bao nhiêu tiền", "mức phí", "bao nhiêu tiền", "chi phí", "viện phí", "bảng giá"),
+    "book": ("lấy số trước", "giữ chỗ trước", "đăng ký từ xa", "đăng ký qua mạng", "lấy số online",
+             "đặt hẹn trực tuyến", "đặt hẹn", "đặt lịch", "đặt khám", "đăng ký online"),
+    "contact": ("muốn gọi cho bệnh viện", "số để gọi", "xin số tổng đài", "gọi số nào",
+                "liên hệ bằng cách nào", "số liên lạc", "hotline", "số điện thoại", "liên hệ"),
+    "insurance": ("đem gì khi khám bảo hiểm", "mang gì để dùng thẻ bảo hiểm",
+                  "dùng thẻ bảo hiểm đi khám", "giấy tờ BHYT", "khám BHYT", "bảo hiểm y tế"),
+    "steps": ("đi khám lần đầu làm gì trước", "chưa từng đến khám", "lần đầu tới khám",
+              "lần đầu đi viện", "khám lần đầu", "thủ tục khám"),
+}
 _LOCK = threading.Lock()
 _INFLIGHT = {}
 _CACHE = {}
-_LIMIT = threading.BoundedSemaphore(4)
+# Tối đa tám nhóm từ khóa khác nhau cùng lúc. Người hỏi trùng nhóm chờ chung một kết quả.
+_PARALLEL = 8
+_LIMIT = threading.BoundedSemaphore(_PARALLEL)
 _LAST = {"lastDecision": "not_run", "calls": 0, "hits": 0}
 _HTTP = None
 _HTTP_LOCK = threading.Lock()
@@ -34,7 +59,7 @@ def transport():
     global _HTTP
     with _HTTP_LOCK:
         if _HTTP is None or _HTTP.is_closed:
-            _HTTP = httpx.Client(limits=httpx.Limits(max_connections=4, max_keepalive_connections=4,
+            _HTTP = httpx.Client(limits=httpx.Limits(max_connections=_PARALLEL, max_keepalive_connections=_PARALLEL,
                                                      keepalive_expiry=45))
         return _HTTP
 
@@ -108,6 +133,13 @@ def _fold(text):
     return " " + " ".join(re.findall(r"[a-z0-9]+", s)) + " "
 
 
+def matching_titles(q, hits):
+    """Chỉ cho phép lựa chọn khớp tín hiệu độc lập nếu có tên chủ đề rõ."""
+    words = _fold(q)
+    return {hit["title"] for hit in hits
+            if any(_fold(k) in words for k in TOPICS.get(hit["title"].removesuffix(" (dữ liệu mẫu)").strip(), ()))}
+
+
 def _topics(q, hits, mode):
     if mode != "patient" or not hits:
         return None
@@ -122,12 +154,15 @@ def _topics(q, hits, mode):
     return (tuple(keywords), tuple(options)) if keywords else None
 
 
-def _select(model, key, terms, choices):
+def _select(model, key, terms, choices, purpose):
     if not re.fullmatch(r"gemini-[A-Za-z0-9.-]+", model):
         return "error", 0, "model"
-    prompt = ("Chọn đúng một mục hành chính phù hợp nhất với các từ khóa. "
+    task = ("Phân loại yêu cầu hành chính. Chọn một ý người dùng đang muốn hỏi. "
+            "Không chọn chủ đề có ghi 'loại'. Từ khóa 'hỏi' là yêu cầu hiện tại. "
+            if purpose == "intent" else "Chọn đúng một mục hành chính phù hợp nhất với các từ khóa. ")
+    prompt = (task +
               "Trả JSON có trường index là số thứ tự mục phù hợp. Nếu không phù hợp, trả 0. "
-              "Ví dụ lịch làm là giờ làm việc. Không trả văn bản khác.\n"
+              "Không trả văn bản khác.\n"
               + json.dumps({"keywords": terms, "options": choices}, ensure_ascii=False))
     config = {"temperature": 0, "maxOutputTokens": 128, "responseMimeType": "application/json",
               "responseSchema": {"type": "OBJECT", "properties": {"index": {"type": "INTEGER"}},
@@ -155,19 +190,33 @@ def _select(model, key, terms, choices):
 
 
 def gemini_decide(question: str, passages: list[dict], mode: str) -> dict:
+    return _decision(_topics(question, passages, mode), "document")
+
+
+def intent_decision(phrases, excluded, mode):
+    # Không chấp nhận chuỗi tùy ý, kể cả khi gọi từ một bộ phân tích khác.
+    allowed = {s for cues in INTENT_CUES.values() for s in cues}
+    evidence = tuple("hỏi " + p for p in phrases if p in allowed)
+    if not evidence or mode != "patient":
+        return _decision(None, "intent")
+    evidence += tuple("loại " + INTENT_LABELS[i] for i in sorted(excluded) if i in INTENT_LABELS)
+    options = tuple(enumerate(INTENT_LABELS.values(), 1))
+    return _decision((evidence, options), "intent")
+
+
+def _decision(fields, purpose):
     model = gemini_model()
     def outcome(decision, index=0, reason="", cached=False, used=False):
-        return {"used": used, "decision": decision, "index": index,
+        return {"used": used, "decision": decision, "index": index, "purpose": purpose,
                 "reason": reason, "cached": cached, "model": model}
 
-    fields = _topics(question, passages, mode)
     if not fields:
         return outcome("local")
     source = _configured_source()
     if not source:
         return outcome("unconfigured")
     # Đồng bộ theo chủ đề, không chia sẻ câu hỏi, câu trả lời hoặc trạng thái của người dùng.
-    tag = (source, model, *fields)
+    tag = (source, model, purpose, *fields)
     with _LOCK:
         entry = _CACHE.get(tag)
         if entry and entry[0] > time.monotonic():
@@ -194,14 +243,16 @@ def gemini_decide(question: str, passages: list[dict], mode: str) -> dict:
         elif _LIMIT.acquire(timeout=0.25):
             try:
                 requested = True
-                result = _select(model, key, *fields)
+                result = _select(model, key, *fields, purpose)
             finally:
                 _LIMIT.release()
     finally:
         with _LOCK:
             if requested:
                 _LAST["calls"] += 1
-                _LAST.update(lastDecision=result[0], lastResult=result[2])
+                metric = purpose + "Calls"
+                _LAST[metric] = _LAST.get(metric, 0) + 1
+                _LAST.update(lastDecision=result[0], lastResult=result[2], lastPurpose=purpose)
             if len(_CACHE) >= 128:
                 del _CACHE[next(iter(_CACHE))]
             ttl = 300 if result[0] in ("answer", "abstain") else 12

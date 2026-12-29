@@ -2,6 +2,7 @@ from catalog import *
 from knowledge import fold, retrieve,locations
 from router import route
 from workflows import PATTERNS
+from knowledge_evidence import record_template
 import re
 
 _PLACE_QUESTION = re.compile(
@@ -59,7 +60,7 @@ def respond(q,role,c,*,priority_only=False):
     if i=='unknown' and d:i='place'
     if i in ('denied','emergency','clinical','greet','unknown'):d='';insured=False
     def answer(title,text,source='',actions=None,chips=None,**extra):
-        return dict(title=title,text=text,source=source,actions=actions or [],chips=chips or [],intent=i,ctx={'dept':d,'insured':insured},**extra)
+        return record_template(dict(title=title,text=text,source=source,actions=actions or [],chips=chips or [],intent=i,ctx={'dept':d,'insured':insured},**extra))
     if i=='emergency':
         return answer('Liên hệ cấp cứu ngay','Nếu đang ở bệnh viện, báo ngay cho nhân viên y tế gần nhất. Nếu ở ngoài, gọi cấp cứu tại địa phương. Đừng chờ phản hồi qua chat.',CONTACT,[['Cấp cứu BV · 028 3754 1784','tel:02837541784']])
     if i=='denied':return answer('Thông tin dành cho nhân viên','Đăng nhập ở mục Nhân viên để xem tài liệu được cấp quyền.')

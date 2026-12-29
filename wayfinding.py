@@ -88,12 +88,33 @@ def match_trip(q, previous, labels, get_locations):
         current = None
     back = REVERSE.search(s)
     accessible = ACCESS.search(s)
+    correction = re.search(r"^(?:(?:a|oi|minh|toi|em|tui|t) )*(?:nham|doi y|dinh chinh|y (?:toi|minh|em) la)\b", s)
+    replace_start = re.search(r"\b(?:doi|sua|chuyen) (?:lai )?(?:diem di|diem xuat phat|noi di|vi tri hien tai|noi xuat phat)\b", s)
+    replace_goal = re.search(r"\b(?:doi|sua|chuyen) (?:lai )?(?:diem den|dich den|noi den)\b", s)
+    from_there = re.search(r"\btu (?:do|cho do|noi do|khoa do|day|diem den)\b", s)
     follow = waiting or bool(start or goal) and (back or accessible or re.search(
         r"^(?:con |the |vay |sang |den |toi khoa |qua |di |doi |chuyen |khong dung xe lan|duong ngan nhat)", s))
+    follow = follow or replace_start or replace_goal or (correction and bool(start or goal))
     two_points = re.search(r"\b(?:den|sang|qua|toi)\b", s[1:]) or "→" in q
     if OTHER.search(s) or not (current or requested or follow or two_points or accessible):
         return None
     found = _mentions(s, get_locations())
+    # "đứng" và "đừng" đều thành "dung" khi bỏ dấu.
+    excluded = re.compile(r"\b(?:khong|ko|k)(?: (?:phai|muon|di|qua|toi|sang|den|ghe|chon|la|can|o|tu))* $")
+    found = [m for m in found if not excluded.search(s[:m[0]])]
+    if replace_start or replace_goal or (correction and follow and not current and found):
+        options = sorted({key for _,_,keys in found for key in keys if key in labels})
+        choice = options[0] if len(options) == 1 else ""
+        if replace_start:
+            start = choice
+        else:
+            goal = choice
+        return start, goal, wheel, options if not choice else []
+    if from_there:
+        previous_place = goal or ("khoa:" + str(previous.get("dept", "")))
+        options = sorted({key for a,_,keys in found if a >= from_there.end() for key in keys if key in labels})
+        return (previous_place if previous_place in labels else "", options[0] if len(options)==1 else "",
+                wheel, options if len(options)>1 else [])
     if not found and not requested and current and current[0] in ("o", "tai"):
         return None
     if not (current or requested or follow or accessible) and len(found)<2:

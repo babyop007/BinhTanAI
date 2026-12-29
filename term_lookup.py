@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import cached_property
 
 import claude_store as store
 from catalog import DEPTS
@@ -136,6 +137,8 @@ def _ask_again(options, ctx):
 
 
 def _definitions(docs, ctx):
+    import knowledge_evidence
+    knowledge_evidence.terms(docs, GLOSSARY_NOTE)
     source = docs[0]["sourceHref"] or docs[0]["sourceLabel"]
     lines, items, chips = [], [], []
     for doc in docs:
@@ -173,17 +176,22 @@ class Lookup:
         self.plain = [fold(w) for w in self.tokens]
         self.text = " ".join(self.plain)
         self.split = "tung tu" in self.text
-        self.matches = _matches(self.tokens, self.plain, self.split)
-        measured = (any(m.one and m.one["kind"] == "measure" for m in self.matches)
-                    or re.search(r"\b(chi so|ket qua|nong do|lieu|mg|mmol|mmhg)\b", self.text))
-        self.clinical = bool(PERSONAL.search(self.text)
-                             or measured and re.search(r"\b\d+\b|\bcua (toi|minh|con|em|be)\b", self.text))
-        if self.matches:
+        # Chỉ đọc từ điển ngay nếu cần phân biệt chỉ số cá nhân hoặc câu hỏi bệnh.
+        # Chỉ đường và thủ tục rõ ý không cần chờ MongoDB tra tất cả tổ hợp từ.
+        self.clinical = bool(PERSONAL.search(self.text))
+        if not self.clinical and re.search(r"\b\d+\b|\bcua (toi|minh|con|em|be)\b", self.text):
+            self.clinical = bool(re.search(r"\b(chi so|ket qua|nong do|lieu|mg|mmol|mmhg)\b", self.text)
+                                 or any(m.one and m.one["kind"] == "measure" for m in self.matches))
+        if self.clinical and self.plain[-3:] == ["la", "benh", "gi"] and self.matches:
             m = self.matches[0]
             # “Cúm là bệnh gì?” chỉ hỏi nghĩa của một tên bệnh đã biết.
             if (m.one and m.one["kind"] == "condition" and m.start == 0
                     and self.plain[m.end:] == ["la", "benh", "gi"]):
                 self.clinical = False
+
+    @cached_property
+    def matches(self):
+        return _matches(self.tokens, self.plain, self.split)
 
     def glossary(self, ctx, previous=False):
         if self.clinical or re.search(r"\b(toi|minh|con|be) (dang )?bi\b", self.text):

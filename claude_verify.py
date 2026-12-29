@@ -126,37 +126,61 @@ def rattle_check(question: str, r: dict, mode: str) -> dict:
                 "checks": [{"name": "Cấu trúc phản hồi hợp lệ", "ok": False, "detail": ""}]}
 
 
-def enforce(question, draft, mode, rebuild):
+EVIDENCE_CHECKS = ("Khớp ý định và đối tượng", "Nguồn cùng chủ đề thống nhất",
+                   "Nội dung khớp dữ liệu đối chiếu")
+
+
+def _assess(question, reply, mode, proof, previous=None):
+    report = rattle_check(question, reply, mode)
+    safe = report["verdict"] == "pass"
+    aligned, supported = proof.check(reply, previous)
+    if proof.scope or (previous and previous.scope) or not aligned or not supported:
+        for name, ok in zip(EVIDENCE_CHECKS, (aligned, not proof.conflict, supported)):
+            report["checks"].append(dict(name=name, ok=ok, detail=""))
+            if not ok:
+                report["failures"] += 1
+                report["verdict"] = "fail"
+    return report, safe, aligned, supported
+
+
+def enforce(question, draft, mode, rebuild, proofs=None):
     """Không đưa phản hồi sai vào JSON, kể cả dưới dạng lịch sử sửa lỗi."""
-    first = report = rattle_check(question, draft, mode)
-    passed = first["verdict"] == "pass"
-    rechecked = False
-    if not passed:
-        # Chỉ dựng lại một lần bằng dữ liệu cục bộ. Không gọi lại Gemini.
+    from knowledge_evidence import Evidence
+    proof = proofs[0] if proofs else Evidence()
+    first, safe, aligned, supported = _assess(question, draft, mode, proof)
+    report = first
+    conflict = proof.conflict
+    retry = first["verdict"] == "fail" and not conflict
+    fixed_safe = fixed_aligned = fixed_supported = False
+    if retry:
         try:
             repaired = rebuild()
         except Exception:
             repaired = None
-        report = rattle_check(question, repaired, mode)
-        rechecked = report["verdict"] == "pass"
-    action, verified = release_action(passed, rechecked)
-    if action == "pass" and passed:
+        second = proofs[-1] if proofs and len(proofs) > 1 else Evidence()
+        report, fixed_safe, fixed_aligned, fixed_supported = _assess(question, repaired, mode, second, proof)
+        conflict |= second.conflict
+    action, verified = release_action(safe, fixed_safe, aligned=aligned, supported=supported,
+        repair_aligned=fixed_aligned, repair_supported=fixed_supported, conflict=conflict)
+    if action == "pass" and first["verdict"] == "pass" and not conflict:
         final = draft
-    elif action == "repair" and rechecked:
+    elif action == "repair" and retry and report["verdict"] == "pass" and not conflict:
         final = repaired
     else:
         action = "block"
         final = {"title": "Chưa xác minh được thông tin", "intent": "unverified",
                  "text": "Mình chưa xác minh được câu trả lời. Bạn hãy hỏi lại cụ thể hơn hoặc liên hệ quầy hướng dẫn.",
                  "actions": [], "chips": [], "ctx": {}, "resolved": False, "handledBy": "rattle"}
+        if conflict:
+            final["text"] = "Các tài liệu về mục này chưa thống nhất. Vui lòng xác nhận với quầy hướng dẫn."
         if isinstance(draft, dict) and draft.get("intent") == "emergency":
             final.update(title="Liên hệ cấp cứu ngay", intent="emergency",
                          text="Báo ngay cho nhân viên y tế gần nhất hoặc gọi cấp cứu tại địa phương. Đừng chờ phản hồi qua chat.")
     final["rattle"] = dict(verdict="blocked" if action == "block" else "pass",
         action=action, failures=report["failures"] if action != "block" else max(1, report["failures"]),
         initialIssues=[check["name"] for check in first["checks"] if not check["ok"]],
-        checks=len(report["checks"]),
-        initialFailures=first["failures"], rechecked=not passed, leanVerified=verified)
+        checks=len(report["checks"]), factScope=proof.scope or "none",
+        conflict=conflict, initialFailures=first["failures"], rechecked=retry, leanVerified=verified)
     return final
 
 

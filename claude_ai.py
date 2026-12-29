@@ -14,6 +14,7 @@ import re
 import sqlite3
 import time
 import unicodedata
+from functools import lru_cache
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -24,6 +25,9 @@ import knowledge as k
 import claude_store as store
 import campus_atlas as atlas
 import claude_verify as verify
+import knowledge_evidence as evidence
+from understanding import administrative_intent, normalize
+from gemini_decision import matching_titles
 from chat_reference import public_reads
 from term_lookup import Lookup
 from wayfinding import match_trip, navigation_reply
@@ -138,23 +142,38 @@ def chunk_text(text: str, max_chars: int = 700) -> list[str]:
     return chunks
 
 
+@lru_cache(maxsize=256)
+def _article_vector(public_passage):
+    """Chỉ tính lại khi tên, từ khóa hoặc nội dung công khai thay đổi."""
+    return tuple(embed(public_passage))
+
+
+def _compile_pattern(label):
+    return re.compile(r"\b" + re.escape(label) + r"\b")
+
+
+_article_pattern = lru_cache(maxsize=512)(_compile_pattern)
+
+
 def rag_search(query: str, mode: str, top_k: int = 3, min_score: float = 0.3, docs=None) -> list[dict]:
     if docs is None:
         docs = list_kb()
     qv = embed(query)
     q_low = fold(query)
     hits = []
+    pattern = _article_pattern if mode == "patient" else _compile_pattern
+    vector = _article_vector if mode == "patient" else embed
     for doc in docs:
         if doc["audience"] not in ("both", mode):
             continue
         heading = f"{doc['title']} {' '.join(doc['keywords'])}"
         title_low = fold(doc["title"])
         topic = fold(doc["title"].split("—")[0]).strip()
-        topic_hit = len(topic) >= 4 and re.search(r"\b" + re.escape(topic) + r"\b", q_low) is not None
+        topic_hit = len(topic) >= 4 and pattern(topic).search(q_low) is not None
         kw_bonus = 0.0
         for kw in doc.get("keywords") or []:
             kwf = fold(str(kw)).strip()
-            if len(kwf) >= 4 and re.search(r"\b" + re.escape(kwf) + r"\b", q_low):
+            if len(kwf) >= 4 and pattern(kwf).search(q_low):
                 kw_bonus += 0.15
         kw_bonus = min(kw_bonus, 0.3)
         # Điểm véc-tơ ngắn dễ trùng ngẫu nhiên. Bài mẫu cho người bệnh
@@ -163,7 +182,7 @@ def rag_search(query: str, mode: str, top_k: int = 3, min_score: float = 0.3, do
             continue
         for i, piece in enumerate(chunk_text(doc["content"])):
             body = piece if i == 0 else f"{doc['title']}\n{piece}"
-            score = cosine(qv, embed(f"{heading}\n{body}")) + kw_bonus
+            score = cosine(qv, vector(f"{heading}\n{body}")) + kw_bonus
             if topic_hit:
                 score += 0.4
             elif len(title_low) >= 4 and title_low in q_low:
@@ -527,7 +546,7 @@ def _route_text(start: str, goal: str, wheelchair: bool = False) -> str:
     return f"Đường đi từ {NODE_LABELS.get(start, start)}: " + "; ".join(parts) + f". Tổng khoảng {rr['distance']} m."
 
 
-def _layer_guide(q: str, folded: str, med_block: bool, concept=None, has_place=False):
+def _layer_guide(q: str, folded: str, med_block: bool, concept=None, has_place=False, *, repairing=False):
     """Tra cứu trực tiếp các lớp dữ liệu MongoDB: chỉ đường, bệnh→khoa, khoa→vị trí/thủ tục."""
     import clinic_layers as cl
 
@@ -546,6 +565,9 @@ def _layer_guide(q: str, folded: str, med_block: bool, concept=None, has_place=F
         return None
     if cond:
         dept = departments.get(cond["dept"], {})
+        # Tên khoa trên phiếu có thể bị cũ. Tra tên theo mã trong danh mục khi dựng lại.
+        if repairing and dept.get("name"):
+            cond = {**cond, "deptName": dept["name"]}
         where = atlas.PLACES.get("khoa:" + cond["dept"], {}).get("where", "")
         steps = " ".join(f"{i + 1}) {x}" for i, x in enumerate(cond["steps"]))
         docs = "; ".join(cond["documents"])
@@ -561,6 +583,7 @@ def _layer_guide(q: str, folded: str, med_block: bool, concept=None, has_place=F
             title = f"{cond['name']} → {verb} {cond['deptName']}"
         tail = f" Dấu hiệu cần đến Cấp cứu ngay: {urgent}. " if urgent else " "
         text = head + tail + route
+        evidence.guide(cond, cond["dept"], title, text, route, SAMPLE_LINE, dept=dept)
         return {"title": title, "text": text.strip() + SAMPLE_LINE, "intent": "guide", "resolved": True, "source": cond["sourceLabel"], "sample": True, "handledBy": "condition", "actions": CALL_ACTIONS, "conditionId": cond["id"], "deptId": cond["dept"]}
     loc = cl.match_location(q, locations)
     if loc and loc["kind"] == "department":
@@ -571,7 +594,9 @@ def _layer_guide(q: str, folded: str, med_block: bool, concept=None, has_place=F
             where = atlas.describe(loc["id"]) if loc["id"] in atlas.PLACES else ""
             text = (f"{dept['name']}: {dept['role']} {where} "
                     f"Đăng ký: {dept['registration']} Giờ (mẫu): {dept['hours']}. Giấy tờ: {docs}. {route}")
-            return {"title": f"{dept['name']} — vị trí, đăng ký và đường đi", "text": text.strip() + SAMPLE_LINE, "intent": "guide", "resolved": True, "source": dept["sourceLabel"], "sample": True, "handledBy": "department", "actions": CALL_ACTIONS, "deptId": dept["id"]}
+            title = f"{dept['name']} — vị trí, đăng ký và đường đi"
+            evidence.guide(dept, dept["id"], title, text, route, SAMPLE_LINE)
+            return {"title": title, "text": text.strip() + SAMPLE_LINE, "intent": "guide", "resolved": True, "source": dept["sourceLabel"], "sample": True, "handledBy": "department", "actions": CALL_ACTIONS, "deptId": dept["id"]}
     return None
 
 
@@ -595,11 +620,36 @@ def _draft(q: str, u: str, mode: str, body_ctx: dict, *, local_only: bool) -> di
     if lookup.clinical:
         from assistant_local import clinical_reply
         return clinical_reply()
+    normalized = normalize(q)
+    if q != normalized and r is None:
+        q, lookup = normalized, Lookup(normalized)
     floor_reply = atlas.directory_reply(fold(q), ctx)
     if floor_reply:
+        evidence.template(floor_reply, floor_reply["intent"], scope="directory")
         return floor_reply
+    if r is None and mode == "patient" and u == "guest" and not mentions_medical(q):
+        choice = administrative_intent(q, external=not local_only)
+        if choice.ask:
+            return dict(intent="clarify", title="Bạn muốn hỏi về mục nào?",
+                        text="Bạn chọn một nội dung để mình tra đúng thông tin nhé.",
+                        ctx=ctx, actions=[], handledBy="intent", resolved=False, chips=list(choice.ask))
+        if choice.canonical:
+            # Câu hành chính độc lập không kế thừa khoa từ lộ trình hay lần tra từ trước.
+            admin_ctx = dict(ctx)
+            if not re.search(r"\b(?:o do|cho do|noi do|tai do|ben do|o day|o day thi sao)\b", fold(q)):
+                admin_ctx.update(dept="", flow="", done=[])
+            response = conversation.process(choice.canonical, u, admin_ctx)
+            evidence.template(response, choice.primary)
+            response.update(resolved=True, handledBy="engine")
+            if choice.decision and choice.decision["decision"] not in ("local", "unconfigured"):
+                response["gemini"] = choice.decision
+            return response
     trip = match_trip(q, body_ctx, NODE_LABELS, lambda: atlas.locations(store.list_locations()))
     if trip:
+        if trip[0] and trip[1]:
+            plan = plan_route(*trip[:3])
+            evidence.route(trip, NODE_LABELS, plan)
+            return navigation_reply(trip, ctx, NODE_LABELS, lambda *_: plan)
         return navigation_reply(trip, ctx, NODE_LABELS, plan_route)
     direct = lookup.glossary(ctx, body_ctx.get("glossary") is True)
     if direct:
@@ -624,7 +674,7 @@ def _draft(q: str, u: str, mode: str, body_ctx: dict, *, local_only: bool) -> di
     if r.get("intent") in ("unknown", "greet", "clinical", "place") and not r.get("related"):
         # Giữ lựa chọn nội/ngoại trú và vị trí đã xác định của luồng tìm phòng.
         place = r.get("where") or (r["intent"] == "place" and r.get("chips") and r["ctx"].get("dept"))
-        guide = _layer_guide(guide_q, folded, med_block, lookup.symptom(), bool(place))
+        guide = _layer_guide(guide_q, folded, med_block, lookup.symptom(), bool(place), repairing=local_only)
     if guide:
         r = {**guide, "ctx": {"dept": guide.get("deptId", ""), "insured": ctx["insured"]}, "chips": []}
         handled = guide.get("handledBy", "guide")
@@ -634,18 +684,30 @@ def _draft(q: str, u: str, mode: str, body_ctx: dict, *, local_only: bool) -> di
             ctx={}, chips=["BHYT là gì?", "Tìm phòng khám"], actions=[])
     medication_q = med_block
     clinical_rag = (not guide) and r.get("intent") == "clinical" and not medication_q
-    topic_rag = False
-    if (not guide) and not r.get("where") and r.get("intent") in ("place", "unknown", "greet", "clinical") and not medication_q:
-        for doc in list_kb():
+    search = clinical_rag or (r.get("intent") in ("unknown", "greet") and not mentions_medical(q))
+    catalog = None
+    if not search and not guide and not r.get("where") and r.get("intent") in ("place", "unknown", "greet", "clinical") and not medication_q:
+        catalog = list_kb()
+        for doc in catalog:
             if doc["audience"] not in ("both", mode):
                 continue
             topic = fold(doc["title"].split("—")[0]).strip()
             if len(topic) >= 4 and re.search(r"\b" + re.escape(topic) + r"\b", folded):
-                topic_rag = True
+                search = True
                 break
-    if guide is None and ((r.get("intent") in ("unknown", "greet") and not mentions_medical(q)) or clinical_rag or topic_rag):
-        hits = rag_search(q, mode, top_k=3, min_score=0.2)
+    if guide is None and search:
+        if catalog is None:
+            catalog = list_kb()
+        docs = [d for d in catalog if d["audience"] in ("both", mode)]
+        def subject(doc):
+            return " ".join(fold(doc["title"]).removesuffix(" (du lieu mau)").split())
+        maintained = {subject(d) for d in docs if not d["sample"]}
+        docs = [d for d in docs if not d["sample"] or subject(d) not in maintained]
+        hits = rag_search(q, mode, top_k=3, min_score=0.2, docs=docs)
         if hits:
+            matches = matching_titles(q, hits)
+            if matches:
+                hits.sort(key=lambda h: h["title"] not in matches)
             gem = None
             if not local_only and not clinical_rag and not mentions_medical(q) and mode == "patient":
                 gem = verify.gemini_decide(q, hits, mode)
@@ -658,6 +720,23 @@ def _draft(q: str, u: str, mode: str, body_ctx: dict, *, local_only: bool) -> di
             label = top["source"] or "Kho tri thức nội bộ"
             note = SAMPLE_LINE if top["sample"] else ""
             kb_intent = "clinical" if clinical_rag else "kb"
+            # Kiểm tra đoạn trích và nguồn trong bản ghi gốc độc lập với kết quả tìm kiếm.
+            original = next((d for d in docs if d["id"] == top["docId"]), None)
+            if not original:
+                evidence.bind(kb_intent, "document", {}, {}, valid=False)
+                return dict(title="Cần kiểm tra tài liệu", text="", intent=kb_intent, resolved=False)
+            peers = [d for d in docs if subject(d) == subject(original)]
+            conflict = len({" ".join(d["content"].split()) for d in peers}) > 1
+            parts = chunk_text(original["content"])
+            valid = top["text"] in parts
+            reference = top["text"] if valid else ""
+            if selected or (local_only and kb_intent == "kb"):
+                reference, rejected = guard_llm(reference)
+                valid = valid and not rejected
+            evidence.passage(original, reference, kb_intent, SAMPLE_LINE if original["sample"] else "",
+                             gem if selected else None, valid=valid, conflict=conflict)
+            if matches and top["title"] not in matches:
+                evidence.require_document(hits[0]["title"])
             text = top["text"]
             handled = "rag"
             if selected or (local_only and kb_intent == "kb"):
@@ -669,8 +748,10 @@ def _draft(q: str, u: str, mode: str, body_ctx: dict, *, local_only: bool) -> di
                 text += f" [{index}]"
                 label = f"[{index}] {label} · Gemini {gem['model']}"
                 handled = "gemini"
-            r = {**r, "title": top["title"], "text": text + note, "intent": kb_intent, "resolved": True,
-                 "source": label, "sample": top["sample"]}
+            # Không ghép thẻ tài liệu từ lần tìm gần đúng vào đoạn đã chọn.
+            r = {"title": top["title"], "text": text + note, "intent": kb_intent, "resolved": True,
+                 "source": label, "sample": top["sample"], "ctx": r.get("ctx", {}),
+                 "actions": [], "chips": []}
             if gem and gem["decision"] not in ("local", "unconfigured"):
                 r["gemini"] = gem
         else:
@@ -678,16 +759,25 @@ def _draft(q: str, u: str, mode: str, body_ctx: dict, *, local_only: bool) -> di
     else:
         r["resolved"] = r.get("intent") not in ("unknown", "denied", "clinical", "emergency")
     r["handledBy"] = handled
+    reference = None
     if r.get("intent") == "place" and r.get("where") and not r.get("related"):
         key = "khoa:" + str((r.get("ctx") or {}).get("dept", ""))
         info = atlas.PLACES.get(key)
+        loc = next((row for row in k.locations() if row["id"] == key[5:]), None)
+        if loc and r.get("source") == loc["source"]:
+            reference = dict(title=loc["title"], text=loc["description"], where=loc["where"], source=loc["source"])
         if info and info.get("simulation"):
             hint = info["simulation"]
-            r["text"] += f" Trên sơ đồ mô phỏng, {info['label']} ở {hint['label']}. Vị trí phòng được ước tính."
+            extra = f" Trên sơ đồ mô phỏng, {info['label']} ở {hint['label']}. Vị trí phòng được ước tính."
+            r["text"] += extra
+            if reference:
+                reference["text"] += extra
             r["route"] = dict(atlas=True, reason="directory", goalInfo=info, startInfo=None,
                               to=key, toLabel=info["label"], fromLabel="", wheelchair=False,
                               steps=[], distance=None, outdoorMeters=None, focusFloor=hint["floor"],
                               summary=r["text"], **{"from":""})
+    if handled == "engine":
+        evidence.template(r, scope="directory" if reference else "template", reference=reference)
     return r
 
 
@@ -695,15 +785,17 @@ def answer_query(q: str, u: str, mode: str, body_ctx: dict) -> dict:
     started = time.time()
     context = body_ctx if isinstance(body_ctx, dict) else {}
 
+    proofs = []
     def build(local_only):
         # Khi sửa, luôn tra lại dữ liệu từ MongoDB.
-        with public_reads(not local_only and u == "guest" and mode == "patient"):
+        with evidence.collect() as proof, public_reads(not local_only and u == "guest" and mode == "patient"):
+            proofs.append(proof)
             reply = _draft(q, u, mode, context, local_only=local_only)
         if isinstance(reply, dict):
             reply.setdefault("handledBy", "engine")
         return reply
 
-    r = verify.enforce(q, build(False), mode, lambda: build(True))
+    r = verify.enforce(q, build(False), mode, lambda: build(True), proofs)
     if r.get("intent") == "private" or re.search(PRIVACY_RX, q):
         return r
     try:
@@ -876,10 +968,13 @@ def routes(app, k, sessions, admin, role):
         r = claude_chat({"q": q, "mode": mode, "ctx": body.get("ctx") or {}}, u)
         report = verify.rattle_check(q, r, mode)
         gate = r["rattle"]
+        if gate.get("factScope") not in ("none", None) and gate["action"] != "block":
+            report["checks"].extend(dict(name=name, ok=True, detail="") for name in verify.EVIDENCE_CHECKS)
         if gate["action"] == "block":
             report = dict(verdict="blocked", failures=gate["failures"],
                           checks=[dict(name=name, ok=False, detail="") for name in gate["initialIssues"]])
         return {"answer": r, "rattle": {**report, "action": gate["action"],
+                "factScope": gate["factScope"], "conflict": gate["conflict"],
                 "initialFailures": gate["initialFailures"], "leanVerified": gate["leanVerified"]}}
 
     @app.get("/api/claude/verify/status")

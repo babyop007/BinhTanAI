@@ -27,6 +27,7 @@ def normalize(query):
         if before in text and before!=k.fold(after):text=re.sub(r'\b'+before+r'\b',k.fold(after),text)
     return text
 def process(q,role,ctx,*,priority_only=False):
+    from knowledge_evidence import record_template
     s=normalize(q)
     # Safety/permissions are checked on the entire original utterance first.
     if re.search(r'\b(?:kho tho|khong tho duoc|ngung tho|dau nguc|cap cuu|bat tinh|co giat|dot quy)\b',s):return respond('cấp cứu',role,{})
@@ -47,7 +48,7 @@ def process(q,role,ctx,*,priority_only=False):
         explicit=re.search(r'\bbuoc (\d{1,2})\b',s)
         if explicit:n=int(explicit[1])-1
         text=f'Bước {n+1} · {steps[n]}' if 0<=n<len(steps) else 'Không có số bước đó trong danh sách.' if explicit else 'Bạn đã đánh dấu đủ các bước. Hãy kiểm tra lại giấy tờ và hướng dẫn tại viện.'
-        return dict(title=title,text=text,flow=flow,actions=[],intent='steps',ctx=dict(dept=ctx['dept'],insured=ctx['insured'],flow=flow))
+        return record_template(dict(title=title,text=text,flow=flow,actions=[],intent='steps',ctx=dict(dept=ctx['dept'],insured=ctx['insured'],flow=flow)))
     base=respond(q,role,ctx)
     if base['intent'] in ['denied','emergency','clinical']:return base
     if s!=k.fold(q):
@@ -61,6 +62,7 @@ def process(q,role,ctx,*,priority_only=False):
             ref=next((x for x in k.available('guest') if x['kind']=='flow:'+f),None)
             if ref:
                 r.update(title=ref['title'],text='Xem các bước đã cập nhật từ tài liệu bên dưới.',source=ref['src'])
+                record_template(r)
         if f in registry.STEPS:r['ctx']['flow']=f
         return r
     decorate(base)
